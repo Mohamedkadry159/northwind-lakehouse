@@ -64,7 +64,10 @@ def sales_by_product(items: DataFrame, products: DataFrame, categories: DataFram
 
 
 def write_monthly(spark: SparkSession, df: DataFrame, path: str) -> None:
+    # partitionOverwriteMode is a writer option, not a session conf: serverless
+    # compute refuses to set the conf, and this keeps the rerun behaviour the same.
     (df.write.format("delta").mode("overwrite")
+     .option("partitionOverwriteMode", "dynamic")
      .partitionBy("order_year")
      .save(path))
 
