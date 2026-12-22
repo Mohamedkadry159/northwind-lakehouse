@@ -4,23 +4,40 @@
 # MAGIC
 # MAGIC Runs the same pipeline that runs locally. Two things to set first:
 # MAGIC
-# MAGIC 1. `REPO` - where this repo lives in your workspace (a Git folder or an import).
-# MAGIC 2. `STORAGE_ROOT` - a Unity Catalog volume path. Create the volume once under
+# MAGIC 1. `REPO` - the workspace path of this repo as a Git folder (Workspace > Create > Git folder).
+# MAGIC    It is used for Python imports only.
+# MAGIC 2. `VOLUME_ROOT` - a Unity Catalog volume path. Create the volume once under
 # MAGIC    Catalog > your schema > Create volume, then use `/Volumes/<catalog>/<schema>/<volume>`.
 # MAGIC
-# MAGIC Serverless compute already includes Delta, so there is nothing to install.
+# MAGIC Free Edition runs on serverless compute, so the CSV inputs are staged in the
+# MAGIC volume rather than read from the Git folder, and every table is written there.
+# MAGIC Serverless already includes Delta, so there is nothing to install.
 
 # COMMAND ----------
 
 import os
+import shutil
 import sys
 
-REPO = "/Workspace/Users/you@example.com/northwind-lakehouse"   # <- change me
-STORAGE_ROOT = "/Volumes/workspace/default/northwind"           # <- change me
+REPO = "/Workspace/Users/you@example.com/northwind-lakehouse"  # <- change me (Git folder)
+VOLUME_ROOT = "/Volumes/workspace/default/northwind"  # <- change me (Unity Catalog volume)
 
+RAW_VOLUME = f"{VOLUME_ROOT}/raw"
+
+# The workspace path is for Python imports only.
 sys.path.insert(0, REPO)
-os.environ["NORTHWIND_RAW_DIR"] = f"{REPO}/data/raw"
-os.environ["NORTHWIND_STORAGE_ROOT"] = STORAGE_ROOT
+
+# Stage the extract in the volume. Copying the same four files again changes
+# nothing, so this cell is safe to rerun.
+os.makedirs(RAW_VOLUME, exist_ok=True)
+for name in ("orders.csv", "order_details.csv", "products.csv", "categories.csv"):
+    shutil.copy(f"{REPO}/data/raw/{name}", f"{RAW_VOLUME}/{name}")
+
+os.environ["NORTHWIND_RAW_DIR"] = RAW_VOLUME
+os.environ["NORTHWIND_STORAGE_ROOT"] = VOLUME_ROOT
+
+print("raw files ", RAW_VOLUME)
+print("tables    ", VOLUME_ROOT)
 
 # COMMAND ----------
 
@@ -36,12 +53,12 @@ summary["counts"]
 
 # COMMAND ----------
 
-monthly = spark.read.format("delta").load(f"{STORAGE_ROOT}/gold/sales_by_month")
+monthly = spark.read.format("delta").load(f"{VOLUME_ROOT}/gold/sales_by_month")
 display(monthly.orderBy("order_month_start"))
 
 # COMMAND ----------
 
-by_product = spark.read.format("delta").load(f"{STORAGE_ROOT}/gold/sales_by_product")
+by_product = spark.read.format("delta").load(f"{VOLUME_ROOT}/gold/sales_by_product")
 display(by_product.limit(10))
 
 # COMMAND ----------
@@ -54,7 +71,7 @@ display(by_product.limit(10))
 
 from delta.tables import DeltaTable
 
-path = f"{STORAGE_ROOT}/silver/orders"
+path = f"{VOLUME_ROOT}/silver/orders"
 history = DeltaTable.forPath(spark, path).history()
 display(history.select("version", "timestamp", "operation"))
 
