@@ -2,8 +2,12 @@
 
 A small batch data pipeline in PySpark and Delta Lake that turns the Northwind
 sales extract into two reporting tables. It follows the medallion pattern
-(bronze, silver, gold), runs the same code on a laptop and on Databricks Free
-Edition, and is safe to run twice: the second run changes nothing.
+(bronze, silver, gold) and is safe to run twice: the second run changes nothing.
+
+What is verified, and how: the pipeline runs locally, the seven tests pass, and
+two consecutive runs leave all ten tables identical row for row. A Databricks
+Free Edition notebook is included and the setup is written down below, but it has
+not been run on the platform yet.
 
 The dataset is the Northwind Traders sample database, 830 orders and 2,155 order
 lines from July 1996 to May 1998.
@@ -32,7 +36,7 @@ Every write is a Delta write. Every run is recorded in `_control/run_history`.
 run_pipeline.py                  entry point: python run_pipeline.py
 northwind/
   config.py                      paths and thresholds, all from environment variables
-  session.py                     SparkSession: Databricks reuse, local Delta setup
+  session.py                     SparkSession: Databricks reuse (serverless-safe), local Delta setup
   schemas.py                     explicit schemas for the raw files
   bronze.py                      load the extract as-is
   silver.py                      clean, type, deduplicate, merge
@@ -93,7 +97,7 @@ This is the part of the project worth reading the code for.
 | --- | --- | --- |
 | bronze | overwrite | it is a snapshot of the source files; same files, same table |
 | silver | `MERGE` on the business key | matched rows are updated, new keys inserted, keys that disappeared upstream deleted. Nothing is ever appended twice |
-| gold | `INSERT OVERWRITE` with dynamic partitions | the monthly table is partitioned by year, so a rerun replaces only the partitions it recomputed |
+| gold | overwrite with `partitionOverwriteMode=dynamic` | the monthly table is partitioned by year, so a rerun replaces only the partitions it recomputed |
 | gold | full overwrite | the product table is small; a full replace is the simplest correct write |
 
 The merge is the interesting one:
@@ -198,22 +202,42 @@ Configuration, all optional, all environment variables:
 
 ## Run it on Databricks Free Edition
 
+**Status: included and documented, not yet run on the platform.** The notebook
+and the steps below have not been executed on Databricks, so read this section as
+setup instructions, not as a result. What is verified is the local run.
+
 Free Edition runs on serverless compute, which already includes Delta. Do not
-`pip install pyspark` or `delta-spark` on the cluster; the code detects Databricks
-and reuses the session the platform gives it.
+`pip install pyspark` or `delta-spark` there; the code detects Databricks and
+reuses the session the platform gives it.
+
+Serverless is Spark Connect only, which changes three things, and the code
+handles all three:
+
+- **No `SparkContext`.** `session.py` checks for one before setting the log
+  level, so the same factory works on a local session and on serverless.
+- **Only a short list of Spark confs may be set, and an unsupported one fails the
+  run.** Gold's dynamic partition overwrite is passed as a writer option in
+  `gold.write_monthly` instead of as a session conf, so the rerun behaviour is
+  the same on both.
+- **ANSI mode is on by default.** The session turns it off on serverless, so a
+  value that cannot be cast becomes `NULL` and the row goes to `_control/rejects`
+  rather than failing the run, exactly as it does locally.
 
 1. Create a Free Edition workspace and sign in.
 2. Import this repo as a Git folder: Workspace, Create, Git folder, paste the
    repository URL.
-3. Create a volume for the tables: Catalog, your schema, Create volume. Note the
-   path, it looks like `/Volumes/workspace/default/northwind`.
+3. Create a volume for the data and the tables: Catalog, your schema, Create
+   volume. Note the path, it looks like `/Volumes/workspace/default/northwind`.
 4. Open `notebooks/databricks_free_edition.py` and set `REPO` to the workspace
-   path of the Git folder and `STORAGE_ROOT` to the volume path.
-5. Run all. The notebook runs the pipeline, queries the gold tables, and shows
-   Delta time travel over the silver table.
+   path of the Git folder, and `VOLUME_ROOT` to the volume path.
+5. Run all. The first cell copies the four CSVs out of `data/raw` in the Git
+   folder into `<VOLUME_ROOT>/raw`, because Spark on serverless reads data through
+   Unity Catalog, not from workspace files; the Git folder path is used for
+   Python imports only. The notebook then runs the pipeline, queries the gold
+   tables, and shows Delta time travel over the silver table.
 
-The only difference from a local run is where the bytes live. Paths are passed in,
-not built into the code.
+Everything the pipeline writes goes under the volume, so a rerun of the notebook
+is still safe to repeat.
 
 ## What the output looks like
 
@@ -272,6 +296,9 @@ orders, 141,396.74 net, 11.17% of total revenue.
 - The extract is small enough for a single node. Nothing here has been run at a
   size where partition tuning and skew would matter.
 - No CI pipeline. The tests run locally with `pytest`.
+- The Databricks notebook has not been run on Free Edition. The local path is the
+  verified one; the serverless-specific handling is reasoned from Databricks'
+  documented limitations, not from an observed run.
 - Deletes are handled by `whenNotMatchedBySourceDelete`, which assumes each run
   receives the full extract. With an incremental feed that line would delete rows
   that simply were not in the batch.
