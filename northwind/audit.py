@@ -27,7 +27,7 @@ def record(spark: SparkSession, cfg: Config, run_id: str, layer: str, table: str
     path = _path(cfg)
     df = (spark.createDataFrame([(run_id, layer, table, int(rows), status)], AUDIT_SCHEMA)
           .withColumn("recorded_at", F.current_timestamp()))
-    mode = "append" if DeltaTable.isDeltaTable(spark, path) else "errorifexists"
+    mode = "append" if DeltaTable.isDeltaTable(spark, path) else "overwrite"
     df.write.format("delta").mode(mode).save(path)
 
 
