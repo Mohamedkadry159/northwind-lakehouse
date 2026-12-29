@@ -5,9 +5,9 @@ sales extract into two reporting tables. It follows the medallion pattern
 (bronze, silver, gold) and is safe to run twice: the second run changes nothing.
 
 What is verified, and how: the pipeline runs locally, the seven tests pass, and
-two consecutive runs leave all ten tables identical row for row. A Databricks
-Free Edition notebook is included and the setup is written down below, but it has
-not been run on the platform yet.
+two consecutive runs leave all ten tables identical row for row. The Databricks
+Free Edition notebook is also verified on serverless compute, with 20 of 20
+quality checks passing and a second run leaving every table unchanged.
 
 The dataset is the Northwind Traders sample database, 830 orders and 2,155 order
 lines from July 1996 to May 1998.
@@ -202,9 +202,20 @@ Configuration, all optional, all environment variables:
 
 ## Run it on Databricks Free Edition
 
-**Status: included and documented, not yet run on the platform.** The notebook
-and the steps below have not been executed on Databricks, so read this section as
-setup instructions, not as a result. What is verified is the local run.
+**Status: verified on Databricks Free Edition serverless compute.** The notebook ran twice.
+
+The first completed run produced:
+
+- Bronze: 830 orders, 2,155 order_details, 77 products, 8 categories
+- Silver: 830 orders, 2,155 order_items, 77 products, 8 categories
+- Gold: 23 `sales_by_month` rows and 77 `sales_by_product` rows
+- Quality: 20 of 20 checks passed; net revenue was 1,265,793.04
+
+The second run left every table unchanged. Delta history for `silver/orders` shows a version-0 `WRITE` followed by a version-1 `MERGE`; both versions contain 830 rows, confirming the rerun did not duplicate orders.
+
+### Serverless write mode
+
+On the first Free Edition run, serverless compute rejected `errorifexists` while `silver.py` created the `_control/rejects` table and `audit.py` created the `_control/run_history` table. The fix uses `overwrite` only on those tables' create branches, which run only when the table does not exist; existing silver data still follows the unchanged Delta `MERGE` path.
 
 Free Edition runs on serverless compute, which already includes Delta. Do not
 `pip install pyspark` or `delta-spark` there; the code detects Databricks and
@@ -228,8 +239,9 @@ handles all three:
    repository URL.
 3. Create a volume for the data and the tables: Catalog, your schema, Create
    volume. Note the path, it looks like `/Volumes/workspace/default/northwind`.
-4. Open `notebooks/databricks_free_edition.py` and set `REPO` to the workspace
-   path of the Git folder, and `VOLUME_ROOT` to the volume path.
+4. Open `notebooks/databricks_free_edition.py` and, before running all, set
+   `REPO` to the workspace path of the Git folder and `VOLUME_ROOT` to the
+   volume path.
 5. Run all. The first cell copies the four CSVs out of `data/raw` in the Git
    folder into `<VOLUME_ROOT>/raw`, because Spark on serverless reads data through
    Unity Catalog, not from workspace files; the Git folder path is used for
@@ -296,9 +308,6 @@ orders, 141,396.74 net, 11.17% of total revenue.
 - The extract is small enough for a single node. Nothing here has been run at a
   size where partition tuning and skew would matter.
 - No CI pipeline. The tests run locally with `pytest`.
-- The Databricks notebook has not been run on Free Edition. The local path is the
-  verified one; the serverless-specific handling is reasoned from Databricks'
-  documented limitations, not from an observed run.
 - Deletes are handled by `whenNotMatchedBySourceDelete`, which assumes each run
   receives the full extract. With an incremental feed that line would delete rows
   that simply were not in the batch.
