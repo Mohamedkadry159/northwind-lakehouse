@@ -171,7 +171,7 @@ def append_rejects(spark: SparkSession, cfg: Config, run_id: str, source: str,
     out = (rejects.withColumn("_run_id", F.lit(run_id))
            .withColumn("_source_table", F.lit(source))
            .withColumn("_rejected_at", F.current_timestamp()))
-    mode = "append" if DeltaTable.isDeltaTable(spark, path) else "errorifexists"
+    mode = "append" if DeltaTable.isDeltaTable(spark, path) else "overwrite"
     out.write.format("delta").mode(mode).save(path)
     return rows
 
